@@ -387,3 +387,17 @@ class GraphDQN(nn.Module):
     ) -> np.ndarray:
         self.eval()
         return self(problem, state).detach().cpu().numpy()
+    
+    @torch.inference_mode()
+    def action_values_batch(
+        self,
+        problem: PlacementProblem,
+        states: Sequence[PlacementState],
+    ) -> np.ndarray:
+        self.eval()
+        return (
+            self.forward_batch([problem] * len(states), list(states))
+            .detach()
+            .cpu()
+            .numpy()
+        )

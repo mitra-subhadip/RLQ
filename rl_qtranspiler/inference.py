@@ -42,6 +42,19 @@ class _Beam:
     state: PlacementState
     accumulated_reward: float
 
+def _score_states(
+    model: QValueModel,
+    problem: PlacementProblem,
+    states: list[PlacementState],
+) -> list[np.ndarray]:
+    """Q-values for several states of one problem, batched if possible."""
+    if not states:
+        return []
+    if hasattr(model, "action_values_batch"):
+        return list(model.action_values_batch(problem, states))
+    return [model.action_values(problem, state) for state in states]
+
+
 
 def _advance(
     problem: PlacementProblem,
@@ -97,7 +110,7 @@ def place(
     empty = PlacementEnvironment(problem).reset()
     beams = [_Beam(empty, 0.0)]
     for _ in range(problem.num_logical_qubits):
-        candidates: list[tuple[float, _Beam]] = []
+        pending: list[tuple[PlacementState, float]] = []
         for beam in beams:
             q_values = model.action_values(problem, beam.state)
             valid_actions = np.flatnonzero(
@@ -110,20 +123,23 @@ def place(
                 next_state, reward = _advance(
                     problem, beam.state, int(action)
                 )
-                accumulated = beam.accumulated_reward + reward
-                predicted_remaining = (
-                    0.0
-                    if next_state.done
-                    else float(
-                        np.max(model.action_values(problem, next_state))
-                    )
+                pending.append((next_state, beam.accumulated_reward + reward))
+
+        unfinished = [state for state, _ in pending if not state.done]
+        batch_scores = iter(_score_states(model, problem, unfinished))
+        candidates: list[tuple[float, _Beam]] = []
+        for next_state, accumulated in pending:
+            predicted_remaining = (
+                0.0
+                if next_state.done
+                else float(np.max(next(batch_scores)))
+            )
+            candidates.append(
+                (
+                    accumulated + predicted_remaining,
+                    _Beam(next_state, accumulated),
                 )
-                candidates.append(
-                    (
-                        accumulated + predicted_remaining,
-                        _Beam(next_state, accumulated),
-                    )
-                )
+            )
         candidates.sort(key=lambda item: item[0], reverse=True)
         beams = [beam for _, beam in candidates[:beam_width]]
 
